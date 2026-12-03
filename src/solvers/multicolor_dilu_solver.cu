@@ -1005,6 +1005,7 @@ void DILU_forward_NxN_kernel( const int *__restrict A_rows,
                 }
 
                 my_s_mem[lane_id_mod_NxN] = my_x;
+                utils::syncwarp();
                 // Load N blocks of A.
 #pragma unroll
 
@@ -1038,6 +1039,8 @@ void DILU_forward_NxN_kernel( const int *__restrict A_rows,
                         my_bmAx -= my_val * my_s_mem[N * i + lane_id_mod_NxN_div_N];
                     }
                 }
+
+                utils::syncwarp();
             } // Loop over k
         } // Loop over aColIt
 
@@ -1069,6 +1072,8 @@ void DILU_forward_NxN_kernel( const int *__restrict A_rows,
             }
         }
 
+        utils::syncwarp();
+
         // Update the diagonal term.
         if ( ROW_MAJOR )
         {
@@ -1097,6 +1102,8 @@ void DILU_forward_NxN_kernel( const int *__restrict A_rows,
                 delta[N * a_row_id + lane_id_mod_NxN_mod_N] = my_bmAx;
             }
         }
+
+        utils::syncwarp();
     }
 }
 
@@ -1275,6 +1282,8 @@ void DILU_forward_NxN_kernel_large( const int *__restrict A_rows,
             } // Loop over k
         } // Loop over aColIt
 
+        utils::syncwarp();
+
         // Load Einvs.
         Vector_type my_Einv[NUM_WARP_ITERS_PER_BLOCK];
 #pragma unroll
@@ -1306,6 +1315,8 @@ void DILU_forward_NxN_kernel_large( const int *__restrict A_rows,
                 }
             }
         }
+        utils::syncwarp();
+
         // Update the diagonal term.
         int block_inside_id = lane_id;
 #pragma unroll
@@ -1315,6 +1326,8 @@ void DILU_forward_NxN_kernel_large( const int *__restrict A_rows,
             my_bmAx_s[block_inside_id] = my_Einv[j] * utils::shfl(my_bmAx, block_inside_id % N);
             block_inside_id += WARP_SIZE;
         }
+
+        utils::syncwarp();
 
         // Reduce bmAx terms.
         {
@@ -1337,6 +1350,8 @@ void DILU_forward_NxN_kernel_large( const int *__restrict A_rows,
         {
             delta[N * a_row_id + lane_id] = my_bmAx;
         }
+
+        utils::syncwarp();
     }
 }
 
@@ -2036,6 +2051,7 @@ void DILU_backward_NxN_kernel( const int *__restrict A_rows,
                 }
 
                 my_s_mem[lane_id_mod_NxN] = my_x;
+                utils::syncwarp();
                 // Load N blocks of A.
 #pragma unroll
 
@@ -2066,6 +2082,8 @@ void DILU_backward_NxN_kernel( const int *__restrict A_rows,
                         my_delta += my_val * my_s_mem[N * i + lane_id_mod_NxN_div_N];
                     }
                 }
+
+                utils::syncwarp();
             } // Loop over k
         } // Loop over aColIt
 
@@ -2096,6 +2114,8 @@ void DILU_backward_NxN_kernel( const int *__restrict A_rows,
                 my_s_mem[lane_id_mod_NxN_mod_N] = my_delta;
             }
         }
+
+        utils::syncwarp();
 
         // Update the diagonal term.
         if ( ROW_MAJOR )
@@ -2149,6 +2169,8 @@ void DILU_backward_NxN_kernel( const int *__restrict A_rows,
                 Delta[offset] = my_delta;
             }
         }
+
+        utils::syncwarp();
     }
 }
 
@@ -2310,6 +2332,8 @@ void DILU_backward_NxN_kernel_large( const int *__restrict A_rows,
             } // Loop over k
         } // Loop over aColIt
 
+        utils::syncwarp();
+
         // Load Einvs.
         Vector_type my_Einv[NUM_WARP_ITERS_PER_BLOCK];
 #pragma unroll
@@ -2342,6 +2366,8 @@ void DILU_backward_NxN_kernel_large( const int *__restrict A_rows,
             }
         }
 
+        utils::syncwarp();
+
         // Update the diagonal term.
         if ( ROW_MAJOR )
         {
@@ -2354,6 +2380,8 @@ void DILU_backward_NxN_kernel_large( const int *__restrict A_rows,
                 block_inside_id += WARP_SIZE;
             }
         }
+
+        utils::syncwarp();
 
         // Reduce bmAx terms.
         {
@@ -2389,6 +2417,8 @@ void DILU_backward_NxN_kernel_large( const int *__restrict A_rows,
                 Delta[offset] = my_delta;
             }
         }
+
+        utils::syncwarp();
     }
 }
 

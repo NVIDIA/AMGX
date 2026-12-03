@@ -2302,7 +2302,7 @@ void DILU_backward_NxN_kernel_large( const int *__restrict A_rows,
                                 my_val = A_vals[NxN * uniform_a_col_it + block_inside_id];
                             }
 
-                            my_delta_s[block_inside_id] -= my_val * utils::shfl(my_x, N * i + block_inside_id % N); //my_s_mem[N*i + block_inside_id % N]; // MOD IS SLOW!
+                            my_delta_s[block_inside_id] += my_val * utils::shfl(my_x, N * i + block_inside_id % N); //my_s_mem[N*i + block_inside_id % N]; // MOD IS SLOW!
                             block_inside_id += WARP_SIZE;
                         }
                     }

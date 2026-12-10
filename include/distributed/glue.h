@@ -642,6 +642,7 @@ int glue_vector(Matrix<TConfig> &nv_mtx, MPI_Comm &A_comm, Vector<TConfig> &nv_v
         {
             amgx::memory::cudaFreeHost(&(nv_vec.linear_buffers[0]));
             nv_vec.linear_buffers_size = 0;
+            nv_vec.linear_buffers_device_mirror.clear();
         }
 
         if (nv_vec.explicit_host_buffer)
@@ -836,6 +837,7 @@ int unglue_vector(Matrix<TConfig> &nv_mtx, MPI_Comm &A_comm, Vector<TConfig> &nv
         {
             amgx::memory::cudaFreeHost(&(nv_vec_unglued.linear_buffers[0]));
             nv_vec_unglued.linear_buffers_size = 0;
+            nv_vec_unglued.linear_buffers_device_mirror.clear();
         }
 
         if (nv_vec_unglued.explicit_host_buffer)
@@ -966,7 +968,11 @@ void setup_after_unglue(Vector<TConfig> &b, const Matrix<TConfig> &m, int num_ri
 
         if (b.linear_buffers_size < neighbors)
         {
-            if (b.linear_buffers_size != 0) { amgx::memory::cudaFreeHost(b.linear_buffers); }
+            if (b.linear_buffers_size != 0)
+            {
+                amgx::memory::cudaFreeHost(b.linear_buffers);
+                b.linear_buffers_size = 0;
+            }
 
             amgx::memory::cudaMallocHost((void **) & (b.linear_buffers), neighbors * sizeof(value_type *));
             b.linear_buffers_size = neighbors;
@@ -974,26 +980,34 @@ void setup_after_unglue(Vector<TConfig> &b, const Matrix<TConfig> &m, int num_ri
 
         cudaCheckError();
         total = 0;
-        bool linear_buffers_changed = false;
+        bool device_ptrs_changed = (b.linear_buffers_ptrs.size() < static_cast<size_t>(neighbors))
+                                || (b.linear_buffers_device_mirror.size() != static_cast<size_t>(neighbors));
 
         for (int i = 0; i < neighbors; i++)
         {
-            if (b.linear_buffers[i] != b.buffer->raw() + total)
+            value_type *ptr = b.buffer->raw() + total;
+            b.linear_buffers[i] = ptr;
+            if (!device_ptrs_changed && b.linear_buffers_device_mirror[i] != ptr)
             {
-                linear_buffers_changed = true;
+                device_ptrs_changed = true;
             }
-
-            b.linear_buffers[i] = b.buffer->raw() + total;
             total += m.manager->B2L_rings_before_glue[i][num_rings] * bsize * num_cols;
         }
 
         // Copy to device
-        if (linear_buffers_changed)
+        if (neighbors > 0 && device_ptrs_changed)
         {
-            b.linear_buffers_ptrs.resize(neighbors);
-            //amgx::thrust::copy(b.linear_buffers.begin(),b.linear_buffers.end(),b.linear_buffers_ptrs.begin());
-            cudaMemcpyAsync(amgx::thrust::raw_pointer_cast(&b.linear_buffers_ptrs[0]), &(b.linear_buffers[0]), neighbors * sizeof(value_type *), cudaMemcpyHostToDevice);
-            cudaCheckError();
+            b.linear_buffers_device_mirror.clear();
+            if (b.linear_buffers_ptrs.size() < static_cast<size_t>(neighbors))
+            {
+                b.linear_buffers_ptrs.resize(neighbors);
+            }
+            cudaError_t copy_rc = cudaMemcpy(amgx::thrust::raw_pointer_cast(&b.linear_buffers_ptrs[0]), &(b.linear_buffers[0]), neighbors * sizeof(value_type *), cudaMemcpyHostToDevice);
+            if (copy_rc != cudaSuccess)
+            {
+                FatalError(std::string("Cuda failure: ") + cudaGetErrorString(copy_rc), AMGX_ERR_CUDA_FAILURE);
+            }
+            b.linear_buffers_device_mirror.assign(b.linear_buffers, b.linear_buffers + neighbors);
         }
 
         int size = 0;

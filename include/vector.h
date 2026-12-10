@@ -239,6 +239,7 @@ class Vector<TemplateConfig<AMGX_host, t_vecPrec, t_matPrec, t_indPrec> > : publ
             {
                 amgx::memory::cudaFreeHost(&(linear_buffers[0]));
                 linear_buffers_size = 0;
+                linear_buffers_device_mirror.clear();
             }
 
             if (explicit_host_buffer)
@@ -281,6 +282,7 @@ class Vector<TemplateConfig<AMGX_host, t_vecPrec, t_matPrec, t_indPrec> > : publ
             {
                 amgx::memory::cudaFreeHost(&(linear_buffers[0]));
                 linear_buffers_size = 0;
+                linear_buffers_device_mirror.clear();
             }
 
             if (explicit_host_buffer)
@@ -349,6 +351,7 @@ class Vector<TemplateConfig<AMGX_host, t_vecPrec, t_matPrec, t_indPrec> > : publ
         value_type **linear_buffers;
         int linear_buffers_size;
         amgx::thrust::host_vector<value_type *> linear_buffers_ptrs;
+        std::vector<value_type *> linear_buffers_device_mirror;
 
         Vector<TemplateConfig<AMGX_host, t_vecPrec, t_matPrec, t_indPrec> > *buffer;
         Vector<TConfig_h> *host_send_recv_buffer;
@@ -502,6 +505,7 @@ class Vector<TemplateConfig<AMGX_device, t_vecPrec, t_matPrec, t_indPrec> > : pu
             {
                 amgx::memory::cudaFreeHost(&(linear_buffers[0]));
                 linear_buffers_size = 0;
+                linear_buffers_device_mirror.clear();
             }
 
             if (explicit_host_buffer)
@@ -543,6 +547,7 @@ class Vector<TemplateConfig<AMGX_device, t_vecPrec, t_matPrec, t_indPrec> > : pu
             {
                 amgx::memory::cudaFreeHost(&(linear_buffers[0]));
                 linear_buffers_size = 0;
+                linear_buffers_device_mirror.clear();
             }
 
             if (explicit_host_buffer)
@@ -584,6 +589,7 @@ class Vector<TemplateConfig<AMGX_device, t_vecPrec, t_matPrec, t_indPrec> > : pu
             {
                 amgx::memory::cudaFreeHost(&(linear_buffers[0]));
                 linear_buffers_size = 0;
+                linear_buffers_device_mirror.clear();
             }
 
             if (explicit_host_buffer)
@@ -658,6 +664,7 @@ class Vector<TemplateConfig<AMGX_device, t_vecPrec, t_matPrec, t_indPrec> > : pu
         value_type **linear_buffers;
         int linear_buffers_size;
         device_vector_alloc<value_type *> linear_buffers_ptrs;
+        std::vector<value_type *> linear_buffers_device_mirror;
 
         Vector<TemplateConfig<AMGX_device, t_vecPrec, t_matPrec, t_indPrec> > *buffer;
         Vector<TConfig_h > *host_send_recv_buffer;

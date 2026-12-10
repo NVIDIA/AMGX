@@ -141,13 +141,16 @@ void CommsMPIHostBufferStream<T_Config>::do_setup(T &b, const Matrix<TConfig> &m
 
     if (b.linear_buffers_size < neighbors)
     {
-        if (b.linear_buffers_size != 0) { amgx::memory::cudaFreeHost(b.linear_buffers); }
-        cudaCheckError();
+        if (b.linear_buffers_size != 0)
+        {
+            amgx::memory::cudaFreeHost(b.linear_buffers);
+            b.linear_buffers_size = 0;
+            cudaCheckError();
+        }
 
         amgx::memory::cudaMallocHost((void **) & (b.linear_buffers), neighbors * sizeof(vtyp *));
         cudaCheckError();
         b.linear_buffers_size = neighbors;
-        b.linear_buffers_ptrs.resize(neighbors);
     }
 
     cudaCheckError();
@@ -176,16 +179,33 @@ void CommsMPIHostBufferStream<T_Config>::do_setup(T &b, const Matrix<TConfig> &m
     }
 
     int offset = 0;
+    bool device_ptrs_changed = (b.linear_buffers_ptrs.size() < static_cast<size_t>(neighbors))
+                            || (b.linear_buffers_device_mirror.size() != static_cast<size_t>(neighbors));
     for (int i = 0; i < neighbors; i++)
     {
-        b.linear_buffers[i] = b.buffer->raw() + offset;
+        vtyp *ptr = b.buffer->raw() + offset;
+        b.linear_buffers[i] = ptr;
+        if (!device_ptrs_changed && b.linear_buffers_device_mirror[i] != ptr)
+        {
+            device_ptrs_changed = true;
+        }
         offset += m.manager->B2L_rings[i][num_rings] * bsize * num_cols;
     }
 
-    // Copy to device
+    // Upload pointer table only when device contents differ from current layout
+    if (neighbors > 0 && device_ptrs_changed)
     {
-        cudaMemcpy(amgx::thrust::raw_pointer_cast(&b.linear_buffers_ptrs[0]), &(b.linear_buffers[0]), neighbors * sizeof(vtyp *), cudaMemcpyDefault);
-        cudaCheckError();
+        b.linear_buffers_device_mirror.clear();
+        if (b.linear_buffers_ptrs.size() < static_cast<size_t>(neighbors))
+        {
+            b.linear_buffers_ptrs.resize(neighbors);
+        }
+        cudaError_t copy_rc = cudaMemcpy(amgx::thrust::raw_pointer_cast(&b.linear_buffers_ptrs[0]), &(b.linear_buffers[0]), neighbors * sizeof(vtyp *), cudaMemcpyDefault);
+        if (copy_rc != cudaSuccess)
+        {
+            FatalError(std::string("Cuda failure: ") + cudaGetErrorString(copy_rc), AMGX_ERR_CUDA_FAILURE);
+        }
+        b.linear_buffers_device_mirror.assign(b.linear_buffers, b.linear_buffers + neighbors);
     }
 
     if (total_size != 0)
@@ -278,8 +298,12 @@ void CommsMPIHostBufferStream<T_Config>::do_setup_L2H(T &b, Matrix<TConfig> &m, 
     // setup linear buffers
     if (b.linear_buffers_size < neighbors)
     {
-        if (b.linear_buffers_size != 0) { amgx::memory::cudaFreeHost(b.linear_buffers); }
-        cudaCheckError();
+        if (b.linear_buffers_size != 0)
+        {
+            amgx::memory::cudaFreeHost(b.linear_buffers);
+            b.linear_buffers_size = 0;
+            cudaCheckError();
+        }
 
         amgx::memory::cudaMallocHost((void **) & (b.linear_buffers), neighbors * sizeof(vtyp *));
         cudaCheckError();

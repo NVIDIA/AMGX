@@ -225,14 +225,16 @@ void AddFromHalo3Functor<TConfig, Tb>::operator()(CommsMPIHostBufferStream<TConf
     }
 
     int offset = 0;
-    bool linear_buffers_changed = false;
+    bool device_ptrs_changed = (b.linear_buffers_ptrs.size() < static_cast<size_t>(neighbors))
+                            || (b.linear_buffers_device_mirror.size() != static_cast<size_t>(neighbors));
 
     for (int i = 0 ; i < neighbors; i++)
     {
-        if (b.linear_buffers[i] != b.buffer->raw() + send_size + offset)
+        vtyp *ptr = b.buffer->raw() + send_size + offset;
+        b.linear_buffers[i] = ptr;
+        if (!device_ptrs_changed && b.linear_buffers_device_mirror[i] != ptr)
         {
-            linear_buffers_changed = true;
-            b.linear_buffers[i] = b.buffer->raw() + send_size + offset;
+            device_ptrs_changed = true;
         }
 
         offset += m.manager->getB2Lrings()[i][num_rings] * bsize;
@@ -240,11 +242,24 @@ void AddFromHalo3Functor<TConfig, Tb>::operator()(CommsMPIHostBufferStream<TConf
 
     // Copy host to device:
     //
-    if (linear_buffers_changed)
+    if (neighbors > 0 && device_ptrs_changed)
     {
-        b.linear_buffers_ptrs.resize(neighbors);
-        cudaMemcpyAsync(amgx::thrust::raw_pointer_cast(&b.linear_buffers_ptrs[0]), &(b.linear_buffers[0]), neighbors * sizeof(vtyp *), cudaMemcpyDefault, stream);
-        cudaCheckError();
+        b.linear_buffers_device_mirror.clear();
+        if (b.linear_buffers_ptrs.size() < static_cast<size_t>(neighbors))
+        {
+            b.linear_buffers_ptrs.resize(neighbors);
+        }
+        cudaError_t copy_rc = cudaMemcpyAsync(amgx::thrust::raw_pointer_cast(&b.linear_buffers_ptrs[0]), &(b.linear_buffers[0]), neighbors * sizeof(vtyp *), cudaMemcpyDefault, stream);
+        if (copy_rc != cudaSuccess)
+        {
+            FatalError(std::string("Cuda failure: ") + cudaGetErrorString(copy_rc), AMGX_ERR_CUDA_FAILURE);
+        }
+        cudaError_t sync_rc = cudaStreamSynchronize(stream);
+        if (sync_rc != cudaSuccess)
+        {
+            FatalError(std::string("Cuda failure: ") + cudaGetErrorString(sync_rc), AMGX_ERR_CUDA_FAILURE);
+        }
+        b.linear_buffers_device_mirror.assign(b.linear_buffers, b.linear_buffers + neighbors);
     }
 
     // If we are on a stream synchronise the copies
@@ -279,31 +294,44 @@ void AddFromHalo3Functor<TConfig, Tb>::operator()(CommsMPIDirect<TConfig> &comm)
     }
 
     int offset = 0;
-    bool linear_buffers_changed = false;
+    bool device_ptrs_changed = (b.linear_buffers_ptrs.size() < static_cast<size_t>(neighbors))
+                            || (b.linear_buffers_device_mirror.size() != static_cast<size_t>(neighbors));
 
     for (int i = 0 ; i < neighbors; i++)
     {
-        if (b.linear_buffers[i] != b.buffer->raw() + send_size + offset)
+        vtyp *ptr = b.buffer->raw() + send_size + offset;
+        b.linear_buffers[i] = ptr;
+        if (!device_ptrs_changed && b.linear_buffers_device_mirror[i] != ptr)
         {
-            linear_buffers_changed = true;
-            b.linear_buffers[i] = b.buffer->raw() + send_size + offset;
+            device_ptrs_changed = true;
         }
 
         offset += m.manager->getB2Lrings()[i][num_rings] * bsize;
     }
 
-    // Copy device to device:
+    // Copy host to device:
     //
-    if (linear_buffers_changed)
+    if (neighbors > 0 && device_ptrs_changed)
     {
-        b.linear_buffers_ptrs.resize(neighbors);
-        cudaMemcpyAsync(amgx::thrust::raw_pointer_cast(&b.linear_buffers_ptrs[0]),
-                        & (b.linear_buffers[0]),
-                        neighbors * sizeof(vtyp *),
-                        cudaMemcpyDefault, stream);
-        cudaCheckError();
-        cudaStreamSynchronize(stream);
-        cudaCheckError();
+        b.linear_buffers_device_mirror.clear();
+        if (b.linear_buffers_ptrs.size() < static_cast<size_t>(neighbors))
+        {
+            b.linear_buffers_ptrs.resize(neighbors);
+        }
+        cudaError_t copy_rc = cudaMemcpyAsync(amgx::thrust::raw_pointer_cast(&b.linear_buffers_ptrs[0]),
+                                              & (b.linear_buffers[0]),
+                                              neighbors * sizeof(vtyp *),
+                                              cudaMemcpyDefault, stream);
+        if (copy_rc != cudaSuccess)
+        {
+            FatalError(std::string("Cuda failure: ") + cudaGetErrorString(copy_rc), AMGX_ERR_CUDA_FAILURE);
+        }
+        cudaError_t sync_rc = cudaStreamSynchronize(stream);
+        if (sync_rc != cudaSuccess)
+        {
+            FatalError(std::string("Cuda failure: ") + cudaGetErrorString(sync_rc), AMGX_ERR_CUDA_FAILURE);
+        }
+        b.linear_buffers_device_mirror.assign(b.linear_buffers, b.linear_buffers + neighbors);
     }
 
 #endif

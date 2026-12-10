@@ -423,7 +423,19 @@ void Classical_AMG_Level_Base<T_Config>::computeProlongationOperator()
     // truncate based on max # of elements if desired
     if (this->max_elmts > 0 && P.get_num_rows() > 0)
     {
+        const int nnz_before = P.row_offsets[P.get_num_rows()];
         Truncate<TConfig>::truncateByMaxElements(P, this->max_elmts);
+
+        // Distance2/Multipass lock P.manager view sizes via createRowsLists(P, true)
+        // before truncation. When truncation removes entries, recompute row lists
+        // and fixed view nnz counts (including ranks with zero P neighbors) so
+        // multi-GPU SpMV does not pass a stale, oversized nnz to cuSPARSE.
+        if (P.manager != NULL && P.manager->isViewSizeFixed()
+            && P.row_offsets[P.get_num_rows()] != nnz_before)
+        {
+            DistributedArranger<TConfig> prep;
+            prep.createRowsLists(P, true);
+        }
     }
 
     if (!P.isLatencyHidingEnabled(*this->amg->m_cfg))

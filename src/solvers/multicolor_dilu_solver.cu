@@ -127,7 +127,7 @@ void DILU_setup_NxN_kernel_large( const int *__restrict A_rows,
             }
 
             // Iterate over the elements in the columns.
-            for ( ; a_col_begin < a_col_end ; a_col_begin += NxN )
+            for ( ; a_col_begin < a_col_end ; a_col_begin += WARP_SIZE )
             {
                 // Each thread loads a single element. If !is_active, a_col_end == 0.
                 int a_col_it = a_col_begin + lane_id;
@@ -252,7 +252,7 @@ void DILU_setup_NxN_kernel_large( const int *__restrict A_rows,
                         }
 
                         shared_found = shared_found | utils::ballot(found);
-                        b_col_it += NxN;
+                        b_col_it += WARP_SIZE;
                     }
                     while ( __popc( shared_found ) == 0 && utils::any( b_col_it < b_col_end ) );
 
@@ -337,6 +337,7 @@ void DILU_setup_NxN_kernel_large( const int *__restrict A_rows,
 
                 my_s_A_mtx[N * lane_id + row] = tmp;
             }
+            __syncwarp();
 
 #pragma unroll
 

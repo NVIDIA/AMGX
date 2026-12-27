@@ -204,51 +204,204 @@ void MatrixAnalysis<T_Config>::checkSymmetry(bool &structuralSymmetric, bool &sy
 
         if (verbose) { fprintf(fout, "Checking Symmetry of Matrix: A %8dx%8d, nnz %8d, block %2dx%2d\n", A->get_num_rows(), A->get_num_cols(), nnz, bx, by); }
 
-        for (int i = 0; i < A->get_num_rows(); i++)
+        const int num_rows = A->get_num_rows();
+        const int blocksize = bx * by;
+        const int *row_offsets = A->row_offsets.raw();
+        const int *col_indices = A->col_indices.raw();
+        const ValueTypeA *values = A->values.raw();
+
+        auto linear_fallback = [&]()
         {
-            for (int jj = A->row_offsets[i]; jj < A->row_offsets[i + 1]; jj++)
+            structuralSymmetric = true;
+            symmetric = true;
+
+            for (int i = 0; i < num_rows; i++)
             {
-                // check structure exists
-                int j = A->col_indices[jj];
+                const int row_end = row_offsets[i + 1];
 
-                // ignore diagonal
-                if (i == j) { continue; }
-
-                // loop over row j, search for column i
-                bool found_on_row = false;
-
-                for (int kk = A->row_offsets[j]; kk < A->row_offsets[j + 1]; kk++)
+                for (int jj = row_offsets[i]; jj < row_end; jj++)
                 {
-                    int k = A->col_indices[kk];
+                    const int j = col_indices[jj];
 
-                    if (k == i)
+                    if (i == j) { continue; }
+
+                    if (j < 0 || j >= num_rows)
+                    {
+                        structuralSymmetric = false;
+                        symmetric = false;
+                        return;
+                    }
+
+                    bool found_on_row = false;
+                    const int j_end = row_offsets[j + 1];
+
+                    for (int kk = row_offsets[j]; kk < j_end; kk++)
+                    {
+                        if (col_indices[kk] == i)
+                        {
+                            found_on_row = true;
+
+                            if (symmetric)
+                            {
+                                const int j_base = jj * blocksize;
+                                const int k_base = kk * blocksize;
+
+                                for (int m = 0; m < blocksize; m++)
+                                {
+                                    if (types::util<ValueTypeA>::abs(values[j_base + m] - values[k_base + m]) > eps)
+                                    {
+                                        symmetric = false;
+                                        break;
+                                    }
+                                }
+                            }
+
+                            break;
+                        }
+                    }
+
+                    if (!found_on_row)
+                    {
+                        structuralSymmetric = false;
+                        symmetric = false;
+                        return;
+                    }
+                }
+            }
+        };
+
+        if (num_rows > 0)
+        {
+            // Check row 0 before allocating per-row cursors so early mismatches avoid allocation.
+            const int r0_end = row_offsets[1];
+
+            for (int jj = row_offsets[0]; jj < r0_end; jj++)
+            {
+                const int j = col_indices[jj];
+
+                if (j == 0) { continue; }
+
+                if (j < 0 || j >= num_rows)
+                {
+                    structuralSymmetric = false;
+                    symmetric = false;
+                    break;
+                }
+
+                bool found_on_row = false;
+                const int j_end = row_offsets[j + 1];
+
+                for (int kk = row_offsets[j]; kk < j_end; kk++)
+                {
+                    if (col_indices[kk] == 0)
                     {
                         found_on_row = true;
-                        // check values
-                        // check all elements
-                        const int blocksize = bx * by;
-
-                        for (int m = 0; m < bx * by; m++)
-                        {
-                            if (types::util<ValueTypeA>::abs(A->values[jj * blocksize + m] - A->values[kk * blocksize + m]) > eps)
-                            {
-                                symmetric = false;
-                            }
-                        }
-
                         break;
                     }
                 }
 
-                // if we didn't find the element, non-symmetric
                 if (!found_on_row)
                 {
                     structuralSymmetric = false;
                     symmetric = false;
+                    break;
                 }
             }
 
-            // if non structurally symmetric, cannot be symmetric
+            if (structuralSymmetric)
+            {
+                // One-pass O(nnz) cursor scan for strictly sorted CSR rows.
+                // Falls back to linear scan if any row is unsorted or has duplicate columns.
+                std::vector<int> cursor(num_rows);
+                std::copy_n(row_offsets, num_rows, cursor.data());
+
+                for (int i = 0; i < num_rows && structuralSymmetric; i++)
+                {
+                    const int row_end = row_offsets[i + 1];
+                    int prev = -1;
+
+                    for (int jj = row_offsets[i]; jj < row_end; jj++)
+                    {
+                        const int j = col_indices[jj];
+
+                        if (j < 0 || j >= num_rows)
+                        {
+                            structuralSymmetric = false;
+                            symmetric = false;
+                            break;
+                        }
+
+                        if (j <= prev)
+                        {
+                            linear_fallback();
+                            i = num_rows;
+                            break;
+                        }
+
+                        prev = j;
+
+                        if (i == j) { continue; }
+
+                        int cur = cursor[j];
+                        const int j_end = row_offsets[j + 1];
+
+                        if (cur < j_end && col_indices[cur] == j) { cur++; }
+
+                        if (cur >= j_end || col_indices[cur] != i)
+                        {
+                            bool found_on_row = false;
+
+                            for (int kk = row_offsets[j]; kk < j_end; kk++)
+                            {
+                                if (col_indices[kk] == i)
+                                {
+                                    found_on_row = true;
+                                    break;
+                                }
+                            }
+
+                            if (!found_on_row)
+                            {
+                                structuralSymmetric = false;
+                                symmetric = false;
+                                break;
+                            }
+
+                            linear_fallback();
+                            i = num_rows;
+                            break;
+                        }
+
+                        cursor[j] = cur + 1;
+
+                        if (symmetric && j > i)
+                        {
+                            if (blocksize == 1)
+                            {
+                                if (types::util<ValueTypeA>::abs(values[jj] - values[cur]) > eps)
+                                {
+                                    symmetric = false;
+                                }
+                            }
+                            else
+                            {
+                                const int j_base = jj * blocksize;
+                                const int k_base = cur * blocksize;
+
+                                for (int m = 0; m < blocksize; m++)
+                                {
+                                    if (types::util<ValueTypeA>::abs(values[j_base + m] - values[k_base + m]) > eps)
+                                    {
+                                        symmetric = false;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (!structuralSymmetric)
             {
                 if (verbose) { fprintf(fout, "A: non-symmetric, non-structurally symmetric\n"); }

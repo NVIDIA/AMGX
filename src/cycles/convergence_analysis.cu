@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <algorithm>
+#include <cmath>
 #include <blas.h>
 #include <cycles/convergence_analysis.h>
 
@@ -182,6 +184,12 @@ void ConvergenceAnalysis<T_Config>::printConvergenceAnalysis(Matrix &A, VVector 
     else
     {
         dot_smoother_coarse = dotc( this->delta_e_smoother, this->delta_e_coarse, offset, size ) / (norm_e_smoother * norm_e_coarse);
+
+        // Roundoff can put the cosine of nearly collinear vectors just outside [-1, 1].
+        if (std::isfinite(dot_smoother_coarse))
+        {
+            dot_smoother_coarse = std::max(ValueTypeV(-1), std::min(ValueTypeV(1), dot_smoother_coarse));
+        }
     }
 
     axpy( this->delta_e_smoother, this->delta_e_coarse, ValueTypeV(1.0), offset, size );
